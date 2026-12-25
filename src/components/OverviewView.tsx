@@ -45,21 +45,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
   const [city, setCity] = useState<string>('All');
   const [hourBand, setHourBand] = useState<string>('All');
   const [expGroup, setExpGroup] = useState<string>('All');
-  const [period, setPeriod] = useState<'since_launch' | 'all' | 'pre_launch'>('since_launch');
+  const [period, setPeriod] = useState<'since_launch' | 'all' | 'pre_launch' | 'custom'>('since_launch');
+  const [weekStart, setWeekStart] = useState<number>(9);
+  const [weekEnd, setWeekEnd] = useState<number>(16);
   const [sortField, setSortField] = useState<SortField>('night_cm_per_order');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [showAllStores, setShowAllStores] = useState<boolean>(false);
 
   const filteredCube = useMemo(() => {
     return data.dashboard_cube.filter((row) => {
-      if (period === 'since_launch' && row.w < 9) return false;
-      if (period === 'pre_launch' && row.w >= 9) return false;
+      if (row.w < weekStart || row.w > weekEnd) return false;
       if (city !== 'All' && row.c !== city) return false;
       if (hourBand !== 'All' && row.hb !== hourBand) return false;
       if (expGroup !== 'All' && row.eg !== expGroup) return false;
       return true;
     });
-  }, [data.dashboard_cube, city, hourBand, expGroup, period]);
+  }, [data.dashboard_cube, city, hourBand, expGroup, weekStart, weekEnd]);
 
   const kpis = useMemo(() => {
     let orders = 0;
@@ -185,10 +186,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
     setHourBand('All');
     setExpGroup('All');
     setPeriod('since_launch');
+    setWeekStart(9);
+    setWeekEnd(16);
   };
 
   const hasActiveFilters =
-    city !== 'All' || hourBand !== 'All' || expGroup !== 'All' || period !== 'since_launch';
+    city !== 'All' || hourBand !== 'All' || expGroup !== 'All' || weekStart !== 9 || weekEnd !== 16;
 
   const handleExportStores = () => {
     downloadCsv(
@@ -236,13 +239,68 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
           <select
             id="filter-period"
             value={period}
-            onChange={(e) => setPeriod(e.target.value as typeof period)}
+            onChange={(e) => {
+              const p = e.target.value as typeof period;
+              setPeriod(p);
+              if (p === 'since_launch') {
+                setWeekStart(9);
+                setWeekEnd(16);
+              } else if (p === 'all') {
+                setWeekStart(1);
+                setWeekEnd(16);
+              } else if (p === 'pre_launch') {
+                setWeekStart(1);
+                setWeekEnd(8);
+              }
+            }}
             className="h-9 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
           >
             <option value="since_launch">Since Launch (W9–W16)</option>
             <option value="all">All 16 Weeks (W1–W16)</option>
             <option value="pre_launch">Pre-Launch (W1–W8)</option>
+            <option value="custom">Custom Week Range</option>
           </select>
+        </div>
+
+        <div className="flex flex-col gap-1 min-w-[130px]">
+          <label className="text-xs font-medium text-slate-500" htmlFor="filter-week-start">
+            Weeks
+          </label>
+          <div className="flex items-center gap-1">
+            <select
+              id="filter-week-start"
+              aria-label="Start week"
+              value={weekStart}
+              onChange={(e) => {
+                const ws = Number(e.target.value);
+                setWeekStart(ws);
+                if (ws > weekEnd) setWeekEnd(ws);
+                setPeriod('custom');
+              }}
+              className="h-9 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-mono text-slate-900 focus:border-blue-600 focus:outline-none"
+            >
+              {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => (
+                <option key={w} value={w}>W{w}</option>
+              ))}
+            </select>
+            <span className="text-xs text-slate-400">–</span>
+            <select
+              id="filter-week-end"
+              aria-label="End week"
+              value={weekEnd}
+              onChange={(e) => {
+                const we = Number(e.target.value);
+                setWeekEnd(we);
+                if (we < weekStart) setWeekStart(we);
+                setPeriod('custom');
+              }}
+              className="h-9 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-mono text-slate-900 focus:border-blue-600 focus:outline-none"
+            >
+              {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => (
+                <option key={w} value={w}>W{w}</option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="flex flex-col gap-1 min-w-[130px]">
@@ -303,6 +361,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
             type="button"
             onClick={() => {
               setPeriod('since_launch');
+              setWeekStart(9);
+              setWeekEnd(16);
               setHourBand('Night (00–04)');
             }}
             className="h-9 px-3 text-xs font-medium rounded-md border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"

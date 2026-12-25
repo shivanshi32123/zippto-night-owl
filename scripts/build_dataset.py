@@ -136,8 +136,6 @@ for r in raw_rows:
             dup_diff_city_only += 1
         if r["source_system"] == "app" and prev["source_system"] != "app":
             dedup[oid] = r
-        elif r["city"] == norm_city(r["city"]) and prev["city"] != norm_city(prev["city"]):
-            dedup[oid] = r
     else:
         dedup[oid] = r
 

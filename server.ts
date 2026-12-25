@@ -105,7 +105,7 @@ app.get('/api/sql', (_req, res) => {
 // Download complete project ZIP bundle (code, SQL, Python script, processed JSON, report)
 app.get('/api/download-project', (_req, res) => {
   try {
-    const zipPath = path.resolve(process.cwd(), 'data/processed/zippto_night_owl_project.zip');
+    const zipPath = '/tmp/zippto_night_owl_project.zip';
     res.download(zipPath, 'zippto_night_owl_project.zip');
   } catch (err: any) {
     res.status(404).json({ error: 'Project ZIP not found' });
