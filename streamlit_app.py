@@ -95,39 +95,20 @@ if page == "Overview Dashboard":
     ot_pct = (ot / orders * 100) if orders else 0
 
     w0, w1 = week_range
-    if (w0, w1) == (9, 16):
-        pkey, hb_key = "since_launch", hour_band
-    elif (w0, w1) == (1, 8):
-        pkey, hb_key = "pre_launch", hour_band
-    elif (w0, w1) == (1, 16):
-        pkey, hb_key = "all", hour_band
-    elif w0 == w1:
-        pkey, hb_key = f"w{w0}", "All"
-    else:
-        pkey, hb_key = None, "All"
-
-    if pkey:
-        rm = rep_df[(rep_df["p"] == pkey) & (rep_df["c"] == city) & (rep_df["hb"] == hb_key) & (rep_df["eg"] == exp_grp)]
-        if not rm.empty and rm.iloc[0]["u"] > 0:
-            rep_str = f"{rm.iloc[0]['rep'] / rm.iloc[0]['u'] * 100:.2f}%"
-            rep_delta = f"W{w0} (all hrs)" if pkey.startswith("w") and hour_band != "All" else None
-        else:
-            rep_str, rep_delta = "0.00%", None
-    else:
-        wkeys = [f"w{w}" for w in range(w0, w1 + 1)]
-        rm = rep_df[(rep_df["p"].isin(wkeys)) & (rep_df["c"] == city) & (rep_df["hb"] == "All") & (rep_df["eg"] == exp_grp)]
-        if not rm.empty and rm["u"].sum() > 0:
-            rep_str = f"{rm['rep'].sum() / rm['u'].sum() * 100:.2f}%"
-            rep_delta = f"Avg weekly W{w0}–W{w1}"
-        else:
-            rep_str, rep_delta = "0.00%", None
+    lite = pd.read_parquet(DATA_PATH.parent / "orders_lite.parquet")
+    lite = lite[lite["w"].between(w0, w1)]
+    for col, val in (("c", city), ("hb", hour_band), ("eg", exp_grp)):
+        if val != "All":
+            lite = lite[lite[col] == val]
+    per_cust = lite.groupby("customer_id").size()
+    rep_str = f"{(per_cust >= 2).mean() * 100:.2f}%" if len(per_cust) else "—"
 
     k1, k2, k3, k4, k5, k6 = st.columns(6)
     k1.metric("Orders", f"{orders:,}")
     k2.metric("GMV", f"₹{gmv/1e5:,.2f}L")
     k3.metric("AOV", f"₹{aov:,.2f}")
     k4.metric("Margin / Order", f"₹{cm_ord:+,.2f}")
-    k5.metric("Repeat %", rep_str, rep_delta)
+    k5.metric("Repeat %", rep_str, help="Selected filters mein 2 ya zyada orders wale customers")
     k6.metric("On-Time %", f"{ot_pct:.2f}%")
 
     col_l, col_r = st.columns([2, 1])
