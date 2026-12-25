@@ -26,7 +26,7 @@ streamlit run streamlit_app.py
 
 ## Reproduce Analysis from Raw Data
 
-1. Place the extracted dataset files (`orders.csv`, `customers.csv`, `stores.csv`, `riders.csv`, `experiment_assignment.csv`, `cost_sheet.json`, `cost_rider_by_hour.csv`) inside `data/raw/`.
+1. Extract `orders.csv` from `data/zippto.zip` into `data/raw/` (alongside `customers.csv`, `stores.csv`, `riders.csv`, `experiment_assignment.csv`, `cost_sheet.json`, `cost_rider_by_hour.csv`).
 2. Run:
    ```bash
    python3 scripts/build_dataset.py

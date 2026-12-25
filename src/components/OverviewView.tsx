@@ -93,14 +93,54 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
     const refundRate = gmv > 0 ? (ref / gmv) * 100 : 0;
     const avgMin = orders > 0 ? dm / orders : 0;
 
-    // Repeat rate from exact customer lookup when since_launch
-    const repMatch = data.repeat_lookup.find(
-      (r) => r.c === city && r.hb === hourBand && r.eg === expGroup
-    );
-    const repeatPct =
-      period === 'since_launch' && repMatch && repMatch.u > 0
-        ? (repMatch.rep / repMatch.u) * 100
+    // Repeat rate from exact period lookup (since_launch, pre_launch, all, single week)
+    let repeatPct: number | null = null;
+    let repeatUnique = 0;
+    let repeatCount = 0;
+    let repeatLabel = '';
+
+    const exactPeriod =
+      weekStart === 9 && weekEnd === 16
+        ? 'since_launch'
+        : weekStart === 1 && weekEnd === 8
+        ? 'pre_launch'
+        : weekStart === 1 && weekEnd === 16
+        ? 'all'
+        : weekStart === weekEnd
+        ? `w${weekStart}`
         : null;
+
+    if (exactPeriod) {
+      const hbKey = exactPeriod.startsWith('w') ? 'All' : hourBand;
+      const match = data.repeat_by_period.find(
+        (r) => r.p === exactPeriod && r.c === city && r.hb === hbKey && r.eg === expGroup
+      );
+      if (match && match.u > 0) {
+        repeatPct = (match.rep / match.u) * 100;
+        repeatUnique = match.u;
+        repeatCount = match.rep;
+        repeatLabel = exactPeriod.startsWith('w') && hourBand !== 'All'
+          ? `W${weekStart} (all hours)`
+          : `${fmtInt(repeatCount)} / ${fmtInt(repeatUnique)} users`;
+      }
+    } else {
+      // Custom multi-week range: compute weighted weekly repeat rate (exact single-week basis)
+      let sumU = 0;
+      let sumRep = 0;
+      for (let w = weekStart; w <= weekEnd; w++) {
+        const match = data.repeat_by_period.find(
+          (r) => r.p === `w${w}` && r.c === city && r.hb === 'All' && r.eg === expGroup
+        );
+        if (match) {
+          sumU += match.u;
+          sumRep += match.rep;
+        }
+      }
+      if (sumU > 0) {
+        repeatPct = (sumRep / sumU) * 100;
+        repeatLabel = `Avg weekly (W${weekStart}–W${weekEnd})`;
+      }
+    }
 
     return {
       orders,
@@ -113,10 +153,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
       refundRate,
       avgMin,
       repeatPct,
-      repeatUnique: repMatch?.u ?? 0,
-      repeatCount: repMatch?.rep ?? 0,
+      repeatUnique,
+      repeatCount,
+      repeatLabel,
     };
-  }, [filteredCube, data.repeat_lookup, city, hourBand, expGroup, period]);
+  }, [filteredCube, data.repeat_by_period, city, hourBand, expGroup, weekStart, weekEnd]);
 
   const weeklyTrend = useMemo(() => {
     const map = new Map<number, { week: number; orders: number; nightOrders: number; gmv: number; cm: number }>();
@@ -157,12 +198,73 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
   }, [filteredCube]);
 
   const storeRows = useMemo(() => {
-    const filtered = data.unit_economics.store_drill.filter((s) => {
-      if (city !== 'All' && s.city !== city) return false;
-      if (!showAllStores && !s.night_enabled) return false;
-      return true;
-    });
-    return [...filtered].sort((a, b) => {
+    const nightEnabledSet = new Set(
+      data.unit_economics.store_drill.filter((s) => s.night_enabled).map((s) => s.store_id)
+    );
+    const daysCount = Math.max(1, (weekEnd - weekStart + 1) * 7);
+    const map = new Map<
+      string,
+      {
+        store_id: string;
+        city: string;
+        night_enabled: boolean;
+        n: number;
+        gmv: number;
+        disc: number;
+        fee: number;
+        rider: number;
+        pkg: number;
+        store: number;
+        ot: number;
+      }
+    >();
+    for (const r of data.store_cube) {
+      if (r.w < weekStart || r.w > weekEnd) continue;
+      if (city !== 'All' && r.c !== city) continue;
+      if (hourBand !== 'All' && r.hb !== hourBand) continue;
+      if (expGroup !== 'All' && r.eg !== expGroup) continue;
+      const cur = map.get(r.s) ?? {
+        store_id: r.s,
+        city: r.c,
+        night_enabled: nightEnabledSet.has(r.s),
+        n: 0,
+        gmv: 0,
+        disc: 0,
+        fee: 0,
+        rider: 0,
+        pkg: 0,
+        store: 0,
+        ot: 0,
+      };
+      cur.n += r.n;
+      cur.gmv += r.gmv;
+      cur.disc += r.disc;
+      cur.fee += r.fee;
+      cur.rider += r.rider;
+      cur.pkg += r.pkg;
+      cur.store += r.store;
+      cur.ot += r.ot;
+      map.set(r.s, cur);
+    }
+    const rows = Array.from(map.values())
+      .filter((s) => showAllStores || s.night_enabled)
+      .map((s) => {
+        const netRev = GM_RATE * (s.gmv - s.disc) + s.fee;
+        const totalCm = netRev - s.rider - s.pkg - s.store;
+        return {
+          store_id: s.store_id,
+          city: s.city,
+          night_enabled: s.night_enabled,
+          night_orders: s.n,
+          night_orders_per_night: Number((s.n / daysCount).toFixed(1)),
+          night_cm_per_order: s.n > 0 ? Number((totalCm / s.n).toFixed(2)) : 0,
+          night_total_cm: Number(totalCm.toFixed(0)),
+          night_ontime_pct: s.n > 0 ? Number(((s.ot / s.n) * 100).toFixed(1)) : 0,
+          day_orders: s.gmv,
+          day_cm_per_order: s.n > 0 ? Number((s.gmv / s.n).toFixed(2)) : 0,
+        };
+      });
+    return rows.sort((a, b) => {
       const av = a[sortField];
       const bv = b[sortField];
       if (typeof av === 'string' && typeof bv === 'string') {
@@ -170,7 +272,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
       }
       return sortAsc ? Number(av) - Number(bv) : Number(bv) - Number(av);
     });
-  }, [data.unit_economics.store_drill, city, showAllStores, sortField, sortAsc]);
+  }, [data.store_cube, data.unit_economics.store_drill, city, hourBand, expGroup, weekStart, weekEnd, showAllStores, sortField, sortAsc]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -434,9 +536,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
             {kpis.repeatPct !== null ? fmtPct(kpis.repeatPct) : '—'}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            {kpis.repeatPct !== null
-              ? `${fmtInt(kpis.repeatCount)} / ${fmtInt(kpis.repeatUnique)} users`
-              : 'Since launch only'}
+            {kpis.repeatLabel || 'No orders in filter'}
           </p>
         </div>
 
@@ -568,10 +668,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-200">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Store-Level Drill-Down (Since Launch, W9–W16)
+              Store-Level Drill-Down (W{weekStart}–W{weekEnd} · Filtered)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Click any column header to sort. Break-even density is{' '}
+              Updates live with City, Hour Band, Week &amp; Experiment Group filters. Night break-even is{' '}
               <span className="font-mono font-semibold text-slate-700">
                 {data.unit_economics.breakeven_orders_per_store_night} orders/store-night
               </span>
@@ -605,11 +705,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
                 {[
                   { key: 'store_id', label: 'Store', align: 'left' },
                   { key: 'city', label: 'City', align: 'left' },
-                  { key: 'night_orders', label: 'Night Orders', align: 'right' },
-                  { key: 'night_orders_per_night', label: 'Orders / Night', align: 'right' },
-                  { key: 'night_cm_per_order', label: 'Night CM / Ord', align: 'right' },
-                  { key: 'night_total_cm', label: 'Total Night CM', align: 'right' },
-                  { key: 'night_ontime_pct', label: 'Night On-Time', align: 'right' },
+                  { key: 'night_orders', label: 'Orders', align: 'right' },
+                  { key: 'night_orders_per_night', label: 'Orders / Day', align: 'right' },
+                  { key: 'night_cm_per_order', label: 'CM / Ord', align: 'right' },
+                  { key: 'night_total_cm', label: 'Total CM', align: 'right' },
+                  { key: 'night_ontime_pct', label: 'On-Time', align: 'right' },
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -627,8 +727,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
                     </button>
                   </th>
                 ))}
-                <th className="px-4 py-2.5 text-right whitespace-nowrap">Day Orders</th>
-                <th className="px-4 py-2.5 text-right whitespace-nowrap">Day CM / Ord</th>
+                <th className="px-4 py-2.5 text-right whitespace-nowrap">Gross GMV</th>
+                <th className="px-4 py-2.5 text-right whitespace-nowrap">AOV</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -642,41 +742,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ data }) => {
                   </td>
                   <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">{s.city}</td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-800">
-                    {s.night_enabled ? fmtInt(s.night_orders) : '—'}
+                    {fmtInt(s.night_orders)}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-800">
-                    {s.night_enabled ? s.night_orders_per_night.toFixed(1) : '—'}
+                    {s.night_orders_per_night.toFixed(1)}
                   </td>
                   <td
                     className={`px-4 py-2.5 text-right font-mono tabular-nums font-medium ${
-                      !s.night_enabled
-                        ? 'text-slate-400'
-                        : s.night_cm_per_order < 0
-                        ? 'text-orange-700'
-                        : 'text-teal-700'
+                      s.night_cm_per_order < 0 ? 'text-orange-700' : 'text-teal-700'
                     }`}
                   >
-                    {s.night_enabled ? fmtSignedInr(s.night_cm_per_order) : '—'}
+                    {fmtSignedInr(s.night_cm_per_order)}
                   </td>
                   <td
                     className={`px-4 py-2.5 text-right font-mono tabular-nums ${
-                      !s.night_enabled
-                        ? 'text-slate-400'
-                        : s.night_total_cm < 0
-                        ? 'text-orange-700'
-                        : 'text-teal-700'
+                      s.night_total_cm < 0 ? 'text-orange-700' : 'text-teal-700'
                     }`}
                   >
-                    {s.night_enabled ? fmtSignedInr(s.night_total_cm, 0) : '—'}
+                    {fmtSignedInr(s.night_total_cm, 0)}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700">
-                    {s.night_enabled ? fmtPct(s.night_ontime_pct, 1) : '—'}
+                    {fmtPct(s.night_ontime_pct, 1)}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-600">
-                    {fmtInt(s.day_orders)}
+                    {fmtInrCompact(s.day_orders)}
                   </td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums text-teal-700">
-                    {fmtSignedInr(s.day_cm_per_order)}
+                  <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-800">
+                    {fmtInr(s.day_cm_per_order)}
                   </td>
                 </tr>
               ))}

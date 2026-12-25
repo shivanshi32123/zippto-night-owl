@@ -767,6 +767,58 @@ for c in CITIES:
             "refund_rate_pct": round(ref / gmv * 100, 2),
         })
 
+# Exact repeat counts for preset periods (all, pre_launch, since_launch) and single weeks
+repeat_by_period = []
+def add_repeat_rows(period_key, subset, use_hb=True):
+    buckets = defaultdict(Counter)
+    hb_list = [hb_label for hb_label, _ in HOUR_BANDS] + ["All"] if use_hb else ["All"]
+    for o in subset:
+        c_keys = ("All", o["city"])
+        e_keys = ("All", o["exp_group"])
+        h_keys = ("All", o["hour_band"]) if use_hb else ("All",)
+        cid = o["customer_id"]
+        for ck in c_keys:
+            for hk in h_keys:
+                for ek in e_keys:
+                    buckets[(ck, hk, ek)][cid] += 1
+    for (ck, hk, ek), counter in buckets.items():
+        u = len(counter)
+        rep = sum(1 for v in counter.values() if v >= 2)
+        repeat_by_period.append({"p": period_key, "c": ck, "hb": hk, "eg": ek, "u": u, "rep": rep})
+
+add_repeat_rows("since_launch", since, use_hb=True)
+add_repeat_rows("pre_launch", pre_launch, use_hb=True)
+add_repeat_rows("all", cleaned, use_hb=True)
+for wk in range(1, 17):
+    wk_orders = [o for o in cleaned if o["week"] == wk]
+    add_repeat_rows(f"w{wk}", wk_orders, use_hb=False)
+
+# Filterable store-level cube across (week, store_id, city, hour_band, exp_group)
+store_cube_map = {}
+for o in cleaned:
+    key = (o["week"], o["store_id"], o["city"], o["hour_band"], o["exp_group"])
+    if key not in store_cube_map:
+        store_cube_map[key] = [0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0]
+    cell = store_cube_map[key]
+    cell[0] += 1
+    cell[1] += o["gmv"]
+    cell[2] += o["discount"]
+    cell[3] += o["delivery_fee"]
+    cell[4] += o["rider_cost"]
+    cell[5] += o["pkg_cost"]
+    cell[6] += o["store_cost"]
+    cell[7] += 1 if o["on_time"] else 0
+
+store_cube_rows = [
+    {
+        "w": w, "s": s, "c": c, "hb": hb, "eg": eg,
+        "n": v[0], "gmv": round(v[1], 2), "disc": round(v[2], 2),
+        "fee": round(v[3], 2), "rider": round(v[4], 2), "pkg": round(v[5], 2),
+        "store": round(v[6], 2), "ot": v[7],
+    }
+    for (w, s, c, hb, eg), v in sorted(store_cube_map.items())
+]
+
 # ---------------------------------------------------------------------------
 # 7. Package Full Analytics JSON
 # ---------------------------------------------------------------------------
@@ -966,7 +1018,9 @@ output = {
         },
     },
     "dashboard_cube": cube_rows,
+    "store_cube": store_cube_rows,
     "repeat_lookup": cust_all_by_band_city,
+    "repeat_by_period": repeat_by_period,
     "cust_night_by_city": cust_night_by_city,
 }
 

@@ -15,8 +15,7 @@ export const AiJudgmentView: React.FC = () => {
       items: [
         'Reconciled row counts at every single step of the cleaning pipeline (340,249 raw → 336,547 deduped → 335,647 non-test → 325,642 excl. refund rows → 316,981 delivered).',
         'Verified that allocated per-order night store cost summed back to exact total fixed cost: 16 night-enabled stores × 56 nights × ₹2,300 = ₹20,60,800.00 (delta < 1e-6).',
-        'Manually inspected individual duplicate order_ids (e.g., O0043043, O0120949, O0284371) to confirm IST vs UTC timestamps represent the exact same order moment (+05:30 offset) with zero GMV discrepancy.',
-        'Cross-checked refund row links (O0306630-R → O0306630) and confirmed all 10,005 unique non-test refund rows attach cleanly to valid delivered parent orders.',
+        'Confirmed programmatically that all 10,005 unique non-test refund rows attach cleanly to valid delivered parent orders after stripping the "-R" suffix.',
       ],
     },
   ];

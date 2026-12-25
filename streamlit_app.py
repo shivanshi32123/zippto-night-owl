@@ -25,7 +25,8 @@ def fmt_p(p: float) -> str:
 
 data = load_data()
 cube = pd.DataFrame(data["dashboard_cube"])
-rep_df = pd.DataFrame(data["repeat_lookup"])
+store_cube = pd.DataFrame(data["store_cube"])
+rep_df = pd.DataFrame(data["repeat_by_period"])
 q = data["questions"]
 ue = data["unit_economics"]
 ex = data["experiment"]
@@ -93,20 +94,40 @@ if page == "Overview Dashboard":
     cm_ord = total_cm / orders if orders else 0
     ot_pct = (ot / orders * 100) if orders else 0
 
-    rep_match = rep_df[
-        (rep_df["c"] == city) & (rep_df["hb"] == hour_band) & (rep_df["eg"] == exp_grp)
-    ]
-    if week_range == (9, 16) and not rep_match.empty and rep_match.iloc[0]["u"] > 0:
-        rep_str = f"{rep_match.iloc[0]['rep'] / rep_match.iloc[0]['u'] * 100:.2f}%"
+    w0, w1 = week_range
+    if (w0, w1) == (9, 16):
+        pkey, hb_key = "since_launch", hour_band
+    elif (w0, w1) == (1, 8):
+        pkey, hb_key = "pre_launch", hour_band
+    elif (w0, w1) == (1, 16):
+        pkey, hb_key = "all", hour_band
+    elif w0 == w1:
+        pkey, hb_key = f"w{w0}", "All"
     else:
-        rep_str = "—"
+        pkey, hb_key = None, "All"
+
+    if pkey:
+        rm = rep_df[(rep_df["p"] == pkey) & (rep_df["c"] == city) & (rep_df["hb"] == hb_key) & (rep_df["eg"] == exp_grp)]
+        if not rm.empty and rm.iloc[0]["u"] > 0:
+            rep_str = f"{rm.iloc[0]['rep'] / rm.iloc[0]['u'] * 100:.2f}%"
+            rep_delta = f"W{w0} (all hrs)" if pkey.startswith("w") and hour_band != "All" else None
+        else:
+            rep_str, rep_delta = "0.00%", None
+    else:
+        wkeys = [f"w{w}" for w in range(w0, w1 + 1)]
+        rm = rep_df[(rep_df["p"].isin(wkeys)) & (rep_df["c"] == city) & (rep_df["hb"] == "All") & (rep_df["eg"] == exp_grp)]
+        if not rm.empty and rm["u"].sum() > 0:
+            rep_str = f"{rm['rep'].sum() / rm['u'].sum() * 100:.2f}%"
+            rep_delta = f"Avg weekly W{w0}–W{w1}"
+        else:
+            rep_str, rep_delta = "0.00%", None
 
     k1, k2, k3, k4, k5, k6 = st.columns(6)
     k1.metric("Orders", f"{orders:,}")
     k2.metric("GMV", f"₹{gmv/1e5:,.2f}L")
     k3.metric("AOV", f"₹{aov:,.2f}")
     k4.metric("Margin / Order", f"₹{cm_ord:+,.2f}")
-    k5.metric("Repeat %", rep_str)
+    k5.metric("Repeat %", rep_str, rep_delta)
     k6.metric("On-Time %", f"{ot_pct:.2f}%")
 
     col_l, col_r = st.columns([2, 1])
@@ -152,11 +173,30 @@ if page == "Overview Dashboard":
     else:
         st.info("No orders match the selected filters (night delivery launched in Week 9).")
 
-    st.subheader("Store-Level Drill-Down (Since Launch, W9–W16)")
-    st_df = pd.DataFrame(ue["store_drill"])
+    st.subheader(f"Store-Level Drill-Down (W{w0}–W{w1} · Filtered by City, Hour, Week & Group)")
+    sdf = store_cube[(store_cube["w"] >= w0) & (store_cube["w"] <= w1)].copy()
     if city != "All":
-        st_df = st_df[st_df["city"] == city]
-    st.dataframe(st_df, use_container_width=True, hide_index=True)
+        sdf = sdf[sdf["c"] == city]
+    if hour_band != "All":
+        sdf = sdf[sdf["hb"] == hour_band]
+    if exp_grp != "All":
+        sdf = sdf[sdf["eg"] == exp_grp]
+    if not sdf.empty:
+        days_cnt = max(1, (w1 - w0 + 1) * 7)
+        s_agg = sdf.groupby(["s", "c"], as_index=False).sum(numeric_only=True)
+        s_agg["Orders / Day"] = (s_agg["n"] / days_cnt).round(1)
+        s_agg["AOV (₹)"] = (s_agg["gmv"] / s_agg["n"]).round(2)
+        s_agg["Total CM (₹)"] = (
+            0.22 * (s_agg["gmv"] - s_agg["disc"]) + s_agg["fee"] - s_agg["rider"] - s_agg["pkg"] - s_agg["store"]
+        ).round(0)
+        s_agg["CM / Order (₹)"] = (s_agg["Total CM (₹)"] / s_agg["n"]).round(2)
+        s_agg["On-Time %"] = (s_agg["ot"] / s_agg["n"] * 100).round(1)
+        st_view = s_agg[["s", "c", "n", "Orders / Day", "gmv", "AOV (₹)", "CM / Order (₹)", "Total CM (₹)", "On-Time %"]].rename(
+            columns={"s": "Store", "c": "City", "n": "Orders", "gmv": "GMV (₹)"}
+        ).sort_values("CM / Order (₹)")
+        st.dataframe(st_view, use_container_width=True, hide_index=True)
+    else:
+        st.info("No store orders match the active filter combination.")
 
 elif page == "12 Business Questions":
     st.title("M3 · The 12 Business Questions")
@@ -390,7 +430,7 @@ elif page == "AI Judgment":
 - Reconciled every pipeline row step from raw `orders.csv` (340,249 → 316,981 delivered orders).
 - Verified total allocated night store cost sums exactly to `16 × 56 × ₹2,300 = ₹20,60,800.00`.
 - Re-ran the DuckDB SQL directly on the raw CSV files to confirm all 12 answers matched identically.
-- Manually inspected duplicate `order_id` pairs (`O0043043`, `O0120949`, `O0284371`) and refund links (`O0306630-R → O0306630`).
+- Programmatically verified duplicate `order_id` pairs share identical IST timestamps and GMV after normalization, and all 10,005 unique `-R` refund rows link to valid delivered parent orders.
 """
     )
     st.subheader("Concrete Places AI Was Wrong (Caught & Corrected)")

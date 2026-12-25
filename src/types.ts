@@ -196,8 +196,35 @@ export interface AnalyticsData {
     };
   };
   dashboard_cube: CubeRow[];
+  store_cube: StoreCubeRow[];
   repeat_lookup: RepeatLookupRow[];
+  repeat_by_period: RepeatPeriodRow[];
   cust_night_by_city: Record<string, { unique: number; repeat: number; repeat_pct: number }>;
+}
+
+export interface StoreCubeRow {
+  w: number;
+  s: string;
+  c: string;
+  hb: string;
+  eg: string;
+  n: number;
+  gmv: number;
+  disc: number;
+  fee: number;
+  rider: number;
+  pkg: number;
+  store: number;
+  ot: number;
+}
+
+export interface RepeatPeriodRow {
+  p: string;
+  c: string;
+  hb: string;
+  eg: string;
+  u: number;
+  rep: number;
 }
 
 export interface Waterfall {

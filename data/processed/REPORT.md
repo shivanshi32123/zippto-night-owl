@@ -137,7 +137,7 @@ Night delivery is **loss-making today (−₹6.32L in 8 weeks)**, and night stor
 - Reconciled row counts at every cleaning stage from raw `orders.csv` (340,249 → 316,981 delivered orders).
 - Verified total allocated night store cost sums exactly to `16 × 56 × ₹2,300 = ₹20,60,800.00`.
 - Re-executed `sql/zippto_12_questions.sql` directly on the raw CSV files and matched all 12 answers identically.
-- Manually inspected duplicate `order_id` pairs (`O0043043`, `O0120949`, `O0284371`) and refund links (`O0306630-R → O0306630`).
+- Programmatically verified duplicate `order_id` pairs share identical IST timestamps and GMV after normalization, and all 10,005 unique `-R` refund rows link to valid delivered parent orders.
 
 ### Concrete Places AI Was Wrong (Caught & Corrected)
 1. **Naive string deduplication missed 2,569 hidden duplicates:** First-pass dedup compared raw columns before normalizing city/timezone (only 1,133 removed). Fixed by normalizing city spellings & UTC→IST first, then deduplicating by `order_id` (3,702 removed).
